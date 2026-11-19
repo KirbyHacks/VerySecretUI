@@ -1,4 +1,4 @@
--- Gloop in-game UI. Runs on the game thread inside a protected call:
+-- In-game UI. Runs on the game thread inside a protected call:
 -- no yields (task.wait / WaitForChild). Re-executed ~1x/sec, so idempotent.
 -- Rendered from PlayerGui with a huge DisplayOrder/ZIndex so it stays above
 -- the game's own UI layers.
@@ -26,7 +26,7 @@ end
 -- "bound" forever.
 local vmToken = -1
 do
-    local okVm, v = pcall(function() return __gloop_vm end)
+    local okVm, v = pcall(function() return UiHost and UiHost.vm end)
     if okVm and type(v) == "number" then vmToken = v end
 end
 
@@ -61,8 +61,7 @@ end
 
 -- Parent the overlay where place scripts cannot enumerate it: gethui() when the
 -- surface provides one, otherwise PlayerGui. The names carry no executor
--- identity either way (a place script searching PlayerGui for "GloopUI" was a
--- one-line fingerprint).
+-- identity either way.
 local function uiParent()
     local ok, h = pcall(function() return gethui and gethui() end)
     if ok and h then return h end
@@ -119,7 +118,7 @@ if not title then return false end
 apply(title, { Size = UDim2.new(1, -70, 0, 26), Position = UDim2.fromOffset(14, 8),
     BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 16,
     TextColor3 = Color3.fromRGB(235, 235, 240),
-    TextXAlignment = Enum.TextXAlignment.Left, Text = "Gloop", ZIndex = 1000001 })
+    TextXAlignment = Enum.TextXAlignment.Left, Text = "Script", ZIndex = 1000001 })
 
 local status, statusNew = ensure(frame, "Status", "TextLabel")
 if not status then return false end
@@ -137,7 +136,7 @@ apply(box, { Size = UDim2.new(1, -28, 0, 186), Position = UDim2.fromOffset(14, 4
     Font = Enum.Font.Code, TextSize = 14, TextColor3 = Color3.fromRGB(230, 230, 235),
     ZIndex = 1000001 })
 if boxNew then
-    apply(box, { PlaceholderText = "print('hello')", Text = "print('hello from gloop')" })
+    apply(box, { PlaceholderText = "print('hello')", Text = "print('hello')" })
 end
 
 local exec, execNew = ensure(frame, "Execute", "TextButton")
@@ -202,19 +201,19 @@ if chipCorner then apply(chipCorner, { CornerRadius = UDim.new(0, 22) }) end
 -- a foreign token and reconnects -- which is exactly what a dead panel needs.
 local boundCount = 0
 local function bind(button, handler)
-    local okAttr, wired = pcall(function() return button:GetAttribute("GloopVm") end)
+    local okAttr, wired = pcall(function() return button:GetAttribute("VmId") end)
     if okAttr and vmToken >= 0 and wired == vmToken then
         boundCount = boundCount + 1
         return true
     end
     local okConnect, cerr = pcall(function() button.MouseButton1Click:Connect(handler) end)
     if not okConnect then return false, cerr end
-    pcall(function() button:SetAttribute("GloopVm", vmToken) end)
+    pcall(function() button:SetAttribute("VmId", vmToken) end)
     boundCount = boundCount + 1
     return true
 end
 
--- The executor's __gloop_exec only queues the source; it cannot report what the
+-- UiHost.exec only queues the source; it cannot report what the
 -- script printed (that goes to CreatorOutput). This is the immediate acknowledgement:
 -- queued, or the exact reason it was not.
 local function showResult(ok, result)
@@ -237,7 +236,7 @@ local function runSource(src)
         status.Text = "running..."
         status.TextColor3 = YELLOW
     end)
-    local ok, result = pcall(__gloop_exec, src)
+    local ok, result = pcall(UiHost.exec, src)
     showResult(ok, result)
 end
 
@@ -307,17 +306,17 @@ if not boundExec or not boundClose or not boundToggle or not boundFile or not bo
 end
 
 -- Engine-side health, readable by the executor's probe from any VM:
---   GloopVm    the VM that wired this panel (the token above)
---   GloopBind  how many buttons that VM holds connections for
---   GloopHb    a Heartbeat counter incremented by a connection made here
--- GloopHb advancing is the only proof the panel is alive. The Instances render
+--   VmId       the VM that wired this panel (the token above)
+--   Bound  how many buttons that VM holds connections for
+--   Heartbeat    a Heartbeat counter incremented by a connection made here
+-- Heartbeat advancing is the only proof the panel is alive. The Instances render
 -- whether or not their VM still exists, so existence is not evidence.
 pcall(function()
-    gui:SetAttribute("GloopVm", vmToken)
-    gui:SetAttribute("GloopBind", boundCount)
-    gui:SetAttribute("GloopPlace", placeId)
+    gui:SetAttribute("VmId", vmToken)
+    gui:SetAttribute("Bound", boundCount)
+    gui:SetAttribute("PlaceId", placeId)
 end)
-local okHb, hbVm = pcall(function() return gui:GetAttribute("GloopHbVm") end)
+local okHb, hbVm = pcall(function() return gui:GetAttribute("VmId") end)
 if not (okHb and vmToken >= 0 and hbVm == vmToken) then
     local okHeartbeat, hbErr = pcall(function()
         local beats = 0
@@ -328,12 +327,12 @@ if not (okHb and vmToken >= 0 and hbVm == vmToken) then
             beats = beats + 1
             if beats % 30 ~= 0 then return end
             pcall(function()
-                gui:SetAttribute("GloopHb", (gui:GetAttribute("GloopHb") or 0) + 1)
+                gui:SetAttribute("Heartbeat", (gui:GetAttribute("Heartbeat") or 0) + 1)
             end)
         end)
     end)
     if not okHeartbeat then return "hb: " .. tostring(hbErr) end
-    pcall(function() gui:SetAttribute("GloopHbVm", vmToken) end)
+    pcall(function() gui:SetAttribute("VmId", vmToken) end)
 end
 
 -- Name the VM on screen. A panel whose status line says another token than the
