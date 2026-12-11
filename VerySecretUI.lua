@@ -666,15 +666,16 @@ end
 -- ================= loading veil =================
 -- The window is drawn before the place is finished loading, and Roblox's own
 -- loading screen swallows input until it is gone: the panel is visible but every
--- button is dead for a few seconds. Cover it until the heartbeat has actually
--- ticked, then reveal the UI.
+-- button is dead for a few seconds. A small card sits over it, and once the
+-- heartbeat proves the client is live it expands to the full window (showing
+-- "noxen") and fades away.
 local loading = ensure(frame, "Loading", "Frame")
-apply(loading, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BG,
-    BackgroundTransparency = 0.02, BorderSizePixel = 0, ZIndex = 1000001 })
-corner(loading, 14)
+apply(loading, { Size = UDim2.fromOffset(164, 46), Position = UDim2.new(0.5, -82, 0.5, -23),
+    BackgroundColor3 = BG, BackgroundTransparency = 0.02, BorderSizePixel = 0, ZIndex = 1000001 })
+corner(loading, 12)
 do
     local veilMark = ensure(loading, "Mark", "Frame")
-    apply(veilMark, { Size = UDim2.fromOffset(20, 20), Position = UDim2.new(0.5, -10, 0.5, -44),
+    apply(veilMark, { Size = UDim2.fromOffset(20, 20), Position = UDim2.fromOffset(14, 13),
         BackgroundTransparency = 1, ZIndex = 1000002 })
     local cells = { {0,0}, {11,0}, {0,11}, {11,11} }
     local opac = { 0.95, 0.38, 0.6, 0.82 }
@@ -686,18 +687,42 @@ do
         corner(c, 2)
     end
     local label = ensure(loading, "Label", "TextLabel")
-    apply(label, { Size = UDim2.new(1, 0, 0, 18), Position = UDim2.new(0, 0, 0.5, 14),
-        BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13,
-        TextColor3 = TEXT, Text = "loading", ZIndex = 1000002 })
-    local sub = ensure(loading, "Sub", "TextLabel")
-    apply(sub, { Size = UDim2.new(1, 0, 0, 14), Position = UDim2.new(0, 0, 0.5, 34),
-        BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 11,
-        TextColor3 = DIM, Text = "waiting for the place", ZIndex = 1000002 })
+    apply(label, { Size = UDim2.fromOffset(110, 20), Position = UDim2.fromOffset(42, 13),
+        BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 15,
+        TextColor3 = TEXT, TextXAlignment = Enum.TextXAlignment.Left, Text = "loading",
+        ZIndex = 1000002 })
 end
--- Hard fallback: if Heartbeat never fires in this VM, the veil must still go.
-pcall(function()
-    task.delay(8, function() pcall(function() loading.Visible = false end) end)
-end)
+local revealing = false
+local revealAt = 0
+local function revealLoading()
+    if revealing then return end
+    revealing = true
+    revealAt = os.clock()
+    local label = loading:FindFirstChild("Label")
+    if label then label.Text = "noxen" end
+    if not TweenService then
+        loading.Visible = false
+        return
+    end
+    TweenService:Create(loading, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        { Size = UDim2.fromScale(1, 1), Position = UDim2.fromOffset(0, 0) }):Play()
+    -- DelayTime inside the TweenInfo: the fade does not depend on a timer thread
+    -- resuming, only on the engine's tween scheduler.
+    local out = TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0.48)
+    TweenService:Create(loading, out, { BackgroundTransparency = 1 }):Play()
+    if label then TweenService:Create(label, out, { TextTransparency = 1 }):Play() end
+    local mk = loading:FindFirstChild("Mark")
+    if mk then
+        for _, c in ipairs(mk:GetChildren()) do
+            if c:IsA("Frame") then
+                TweenService:Create(c, out, { BackgroundTransparency = 1 }):Play()
+            end
+        end
+    end
+    task.delay(0.8, function() pcall(function() loading.Visible = false end) end)
+end
+-- Hard fallback: if Heartbeat never fires in this VM, the card must still go.
+pcall(function() task.delay(8, revealLoading) end)
 
 -- ================= live console + chips =================
 local frames = 0
@@ -724,7 +749,12 @@ pcall(function()
     local rs = game:GetService("RunService")
     wire(gui, "heartbeat", rs.Heartbeat, function()
         frames = frames + 1
-        if loading.Visible then
+        -- The veil must never stay visible-but-transparent: it would swallow
+        -- every click. The timer is a fallback; the heartbeat is the sure path.
+        if revealing and loading.Visible and os.clock() - revealAt > 0.85 then
+            loading.Visible = false
+        end
+        if loading.Visible and not revealing then
             local okLoaded, isLoaded = pcall(function() return game:IsLoaded() end)
             if frames % 10 == 0 then
                 local label = loading:FindFirstChild("Label")
@@ -735,7 +765,7 @@ pcall(function()
             -- Reveal once the client is live (the FPS chip proves it) or after a
             -- hard cap, so a stuck signal can never lock the panel behind the veil.
             if (frames >= 10 and okLoaded and isLoaded) or frames > 2400 then
-                loading.Visible = false
+                revealLoading()
             end
         end
         if frames % 10 ~= 0 then return end   -- ~6 Hz, only while the console is open
