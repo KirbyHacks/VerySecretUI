@@ -663,6 +663,42 @@ do
     end)
 end
 
+-- ================= loading veil =================
+-- The window is drawn before the place is finished loading, and Roblox's own
+-- loading screen swallows input until it is gone: the panel is visible but every
+-- button is dead for a few seconds. Cover it until the heartbeat has actually
+-- ticked, then reveal the UI.
+local loading = ensure(frame, "Loading", "Frame")
+apply(loading, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BG,
+    BackgroundTransparency = 0.02, BorderSizePixel = 0, ZIndex = 1000001 })
+corner(loading, 14)
+do
+    local veilMark = ensure(loading, "Mark", "Frame")
+    apply(veilMark, { Size = UDim2.fromOffset(20, 20), Position = UDim2.new(0.5, -10, 0.5, -44),
+        BackgroundTransparency = 1, ZIndex = 1000002 })
+    local cells = { {0,0}, {11,0}, {0,11}, {11,11} }
+    local opac = { 0.95, 0.38, 0.6, 0.82 }
+    for i = 1, 4 do
+        local c = ensure(veilMark, "c" .. i, "Frame")
+        apply(c, { Size = UDim2.fromOffset(9, 9), Position = UDim2.fromOffset(cells[i][1], cells[i][2]),
+            BackgroundColor3 = GREEN, BackgroundTransparency = 1 - opac[i],
+            BorderSizePixel = 0, ZIndex = 1000003 })
+        corner(c, 2)
+    end
+    local label = ensure(loading, "Label", "TextLabel")
+    apply(label, { Size = UDim2.new(1, 0, 0, 18), Position = UDim2.new(0, 0, 0.5, 14),
+        BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13,
+        TextColor3 = TEXT, Text = "loading", ZIndex = 1000002 })
+    local sub = ensure(loading, "Sub", "TextLabel")
+    apply(sub, { Size = UDim2.new(1, 0, 0, 14), Position = UDim2.new(0, 0, 0.5, 34),
+        BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 11,
+        TextColor3 = DIM, Text = "waiting for the place", ZIndex = 1000002 })
+end
+-- Hard fallback: if Heartbeat never fires in this VM, the veil must still go.
+pcall(function()
+    task.delay(8, function() pcall(function() loading.Visible = false end) end)
+end)
+
 -- ================= live console + chips =================
 local frames = 0
 local lastT = os.clock()
@@ -688,6 +724,20 @@ pcall(function()
     local rs = game:GetService("RunService")
     wire(gui, "heartbeat", rs.Heartbeat, function()
         frames = frames + 1
+        if loading.Visible then
+            local okLoaded, isLoaded = pcall(function() return game:IsLoaded() end)
+            if frames % 10 == 0 then
+                local label = loading:FindFirstChild("Label")
+                if label then
+                    label.Text = "loading" .. string.rep(".", math.floor(frames / 10) % 3 + 1)
+                end
+            end
+            -- Reveal once the client is live (the FPS chip proves it) or after a
+            -- hard cap, so a stuck signal can never lock the panel behind the veil.
+            if (frames >= 10 and okLoaded and isLoaded) or frames > 2400 then
+                loading.Visible = false
+            end
+        end
         if frames % 10 ~= 0 then return end   -- ~6 Hz, only while the console is open
         if activeName == "console" then refreshConsole(false) end
         local clock = os.date("%I:%M %p")
